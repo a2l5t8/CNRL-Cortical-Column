@@ -147,21 +147,6 @@ python -m experiments.localization --checkpoint results/caltech/model.pt --outpu
 
 Use `--help` for the options of each experiment. Priming records real apical currents and spikes with motor, class and sequence context disabled. The optional graded subthreshold pulse assay is selected with `--pulses 16 --probe 0.49`. Its spike selectivity was weak in the verification runs; current selectivity and the no-probe controls are reported independently. Decision accumulation records measured cumulative spike counts and the nonnegative input-evoked count above the tonic-only baseline. Use `--input-evoked` to plot the latter. Localization scores image windows by the face-minus-motorbike decision spike margin and evaluates the selected windows with IoU.
 
-## Validation
-
-Reduced-data checks using the recurrent spike-count configuration (one training seed, 3 × 3 fixations and 19 × 19 kernels):
-
-| Dataset | Training / validation | Epochs | With location | Without location |
-| --- | ---: | ---: | ---: | ---: |
-| Caltech-101 | 993 / 240 | 6 | 100.00% | 89.67% |
-| MNIST | 6,000 / 1,000 | 7 | 94.10% | 63.40% |
-
-MNIST reached 94.60% at epoch six. A matched retinal-randomness evaluation of the final checkpoint gave 94.50% with the learned sequence and 62.50% when that recurrent current was silenced. Caltech gave 100.00% and 93.75% respectively. These are frozen-checkpoint sequence ablations, distinct from the separately trained without-location controls.
-
-The reduced-data verification logs and the diagnostic variants are included in [results/verification](results/verification). They document comparisons of natural binding, retinal versus Poisson input, the recurrent sequence extension and alternative decision rules. They are single-seed implementation checks. Both control accuracies differ from the earlier manuscript table. The historical accuracy values and complete grid–kernel sweep require independent reproduction with this release configuration.
-
-The validated recurrent spike-count variant is the default. A feature-only inference protocol is also provided, since the current manuscript draft describes location priming from features without the additional recurrent sequence context. The manuscript must reflect the recurrent input and terminal competition if the validated default is reported.
-
 ## Repository layout
 
 ```text
