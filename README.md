@@ -1,143 +1,192 @@
-# Spiking cortical column
+# Learning What and Where: A Spiking Cortical Column Model for Object Recognition Across Saccades
 
-One CoNeX/PymoNNtorch graph with explicit `L4`, `L23`, `L56` and `DecisionLayer`
-classes. All dynamics and plasticity execute in framework behaviors. No Layer
-containers, GatedRSTDP, Outstar, decision teacher currents or gradient training
-are used in the spiking model.
+**Paper:** forthcoming · **DOI:** forthcoming · [Project repository](https://github.com/a2l5t8/CNRL-Cortical-Column)
 
-## Verified results
+A spiking cortical-column model that learns visual features and their spatial associations from sequences of image fixations. The model uses [CoNeX](https://github.com/cnrl/CoNeX) and [PymoNNtorch](https://github.com/cnrl/PymoNNtorch) to assemble its populations, synapses, and local plasticity rules. Experiments cover MNIST and the Faces_easy/Motorbikes classes of Caltech-101.
 
-| Evaluation | Previous | New framework |
-|---|---:|---:|
-| MNIST, fresh fully plastic training, 10,000 official test images | 91.44% | **91.44%** |
-| Caltech, fresh fully plastic training, seed 42, final epoch 20 | 100% | **100%** |
+## Model
 
-The first two rows establish checkpoint migration, not scratch training. The
-third starts with random L4 kernels and decision weights and updates every
-plastic pathway throughout training. Fresh MNIST training is not claimed.
-These are known-position 3Ã—3 classification benchmarks; shifted-object
-localization has not been revalidated in this cleaned entrypoint.
+| Population | Function | Plasticity |
+| --- | --- | --- |
+| L4 | Convolutional IF feature extraction from retinal spikes, followed by spatial pooling | Competitive, soft-bounded convolutional STDP |
+| L2/3 | Sparse pooled features with local and global competition | Reciprocal apical STDP with L5/6 |
+| L5/6 | Class-specific reference frames and spatial context | Reciprocal apical STDP and causal recurrent timing plasticity |
+| Decision | Excitatory feature–location coincidence relays, balancing inhibition and cumulative spiking evidence | Dopamine-modulated STDP |
 
-See [the diagram and equations](docs/architecture.md) and
-[validation/provenance](docs/validation.md).
+Each fixation is represented by a 35 × 35 crop for the default 3 × 3 scan. Preprocessing applies grayscale resizing and a difference-of-Gaussians filter. A device-aware implementation of CoNeX SimplePoisson converts the normalized intensity into independent spike events with unit probability scale.
 
-## Run
+During training, a motor cue selects a fixation site and a class cue selects the appropriate reference frame. L2/3 and L5/6 spike according to their membrane dynamics; reciprocal synaptic traces learn from the resulting spike timings. The default configuration enables all plastic pathways in every training batch. No gradient optimizer or supervised decision current is used by the spiking model.
 
-Use `requirements.txt` with a CUDA-enabled PyTorch installation. From this directory:
+At inference, both external cues are disabled. The column uses learned feature–location associations, a uniform proximal pulse and, in the validated sequence-context configuration, recurrent L5/6 input learned from consecutive location spikes. The trial-onset state provides the first recurrent prediction; subsequent predictions use the preceding L5/6 activity. This internal scan context is specific to the learned fixation sequence. It is an extension of the feature-only reference-frame inference described in the manuscript draft.
+
+The decision neurons integrate IF input and accumulate actual spikes. At training time, competition samples a terminal spike using a rate proportional to the exponential of cumulative spike evidence. The presynaptic trace and the difference between the terminal spike and its expected probability form the eligibility term. A scalar reward minus its running baseline supplies dopamine. Their product updates the decision synapse. At inference, the largest spike count determines the prediction. The earlier centered, window-based reward-STDP and terminal-voltage variants remain selectable for comparison.
+
+The without-location control retains the populations, trainable connections and plasticity of the with-location network. Every position bank is active at its readout, with its gain divided by the number of fixation sites.
+
+The default accelerated L4 behavior integrates the complete train of discrete retinal spikes in one linear convolution and computes the resulting IF release counts. Each batch generates fresh input spike trains and updates the kernels. The optional time-step implementation uses native CoNeX convolution, spiking, pooling and trace behaviors. Both execute through the framework's simulation loop.
+
+## Installation
+
+Use Python 3.11 or newer in a fresh virtual environment. The verified runtime was PyTorch 2.9.1 with CUDA 12.6, CoNeX 0.1.5, PymoNNtorch 0.1.4 and an NVIDIA RTX 4060 Laptop GPU.
+
+**Windows PowerShell**
 
 ```powershell
-python -m pytest tests -q
-python -m column.train --dataset caltech --epochs 20 --seed 42 --output outputs/my_caltech_run
-python -m column.evaluate outputs/framework_converted_caltech/model.pt
-python -m column.evaluate outputs/framework_converted_mnist_test/model.pt --dataset mnist --official-test
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu126
+.\.venv\Scripts\python.exe -m pip install --no-deps ./wheels/cnrl_conex-0.1.5-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -e . --no-deps
 ```
 
-Training writes `model.pt` and `metrics.json`, with the full learning curve,
-final predictions, labels and source hashes. Evaluation writes `evaluation.json`
-and verifies that learned weights remain unchanged.
+**Linux**
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu126
+python -m pip install --no-deps ./wheels/cnrl_conex-0.1.5-py3-none-any.whl
+python -m pip install -r requirements.txt
+python -m pip install -e . --no-deps
+```
+
+For CPU-only execution, install the PyTorch CPU wheels using `--index-url https://download.pytorch.org/whl/cpu` and pass `--device cpu` to an experiment. The bundled CoNeX wheel contains the same Python source as the validated installation, including its original MIT license.
+
+Verify imports and the device:
+
+```bash
+python -c "import torch; from conex import Neocortex, PreSpikeCatcher; from cortical_column import Column; print(torch.__version__, torch.cuda.is_available())"
+python -m unittest discover -s tests -v
+```
+
+On Windows use the virtual-environment Python for these commands, or activate that environment first. Run the following experiments from the repository root.
+
+## Data
+
+Datasets are downloaded by torchvision when absent. Existing datasets can be supplied with `--data PATH`, pointing to the parent directory containing `mnist/` and `caltech/`.
+
+- MNIST grid–kernel experiments use a disjoint 6,000-image training subset and 1,000-image validation subset of the official training set by default. Use `--full` for the official 60,000/10,000 train/test protocol.
+- Full Caltech experiments use all 435 Faces_easy and 798 Motorbikes images, split into 993 training and 240 evaluation images. The quick subset uses up to 200 per class with a training/validation split.
+- Face localization uses the uncropped Faces images and Caltech bounding-box annotations. Its default evaluation includes the validation photographs only, matching the Faces_easy source indices.
+
+Datasets and generated checkpoints are excluded from source control.
+
+## Training and inference
+
+Train a fresh model, retaining a checkpoint and actual L4 kernel snapshots after each epoch:
+
+```bash
+python -m experiments.train --dataset mnist --train-limit 6000 --val-limit 1000 --epochs 10 --grid 3 --kernel 19 --batch-size 64 --output results/mnist
+python -m experiments.train --dataset caltech --full --epochs 10 --grid 3 --kernel 19 --batch-size 48 --output results/caltech
+```
+
+Train a corresponding all-active location control:
+
+```bash
+python -m experiments.train --dataset mnist --train-limit 6000 --val-limit 1000 --epochs 10 --batch-size 64 --without-location --output results/mnist_no_location
+```
+
+Change `--maps`, `--kernel`, `--grid`, `--pool` or `--winners` to study architectural capacity. To disable the sequential recurrent input and test feature-only cue-free inference, use `--sequence-gain 0`; add `--train-inferred` to train the readout from inferred sites. For layer-wise learning, pass `--stages l4`, `--stages bindings`, or any combination. All three are enabled by default. The paired-pulse and retinal baselines can be selected with `--binding clamped` or `--encoder retinal`. The time-step L4 implementation is available with `--native-steps`.
+
+Programmatic use:
 
 ```python
-from column import Column, Config
+from cortical_column import Column
+from cortical_column.datasets import dataset_config, load_data
 
-model = Column(Config(maps=25, kernel_size=11, pool=5))
+train, validation = load_data("mnist", 6000, 1000, root="data")
+model = Column(dataset_config("mnist", kernel=19, device="cuda"))
 model.net.initialize(info=False, warnings=False)
-history = model.train(images, labels, epochs=20, batch_size=32)
-prediction = model.predict(images)  # CPU class indices; no learning
-model.save("model.pt")
-restored = Column.load("model.pt")
+model.train(*train, epochs=10, batch_size=64, validation_data=validation)
+predictions = model.predict(validation[0], batch_size=64, seed=42)
+model.save("mnist.pt")
+restored = Column.load("mnist.pt", device="cuda")
 ```
 
-Inputs are batches of preprocessed 80Ã—80 rate images. Training labels supply
-only the authorized reference-frame binding cue and the external scalar reward.
-They do not enter the decision-learning rule.
+Each layer accepts the same network instance and builds PymoNNtorch NeuronGroups and SynapseGroups. The central column schedules physiological phases through `net.simulate_iterations()`. Checkpoints store tensors, configuration and RNG state.
 
-All stages are plastic by default. Use `model.plasticity(('l4',))`,
-`('bindings',)` or `('decision',)` to select a stage; `model.plasticity()` enables
-all three. Sensory, binding and decision phases are scheduled separately:
-all plastic pathways update on arriving training batches, not simultaneously
-during every phase.
+## Paper experiments
 
-## Feature-map notebook
+| Experiment | Entry point |
+| --- | --- |
+| Fixation grid and kernel size sweep | `python -m experiments.sweep` |
+| Sweep matrices and CSV | `python -m experiments.plot_sweep` |
+| Repeated recognition runs and statistics | `python -m experiments.recognition` |
+| Learned feature maps and convergence | `python -m experiments.feature_convergence` |
+| Cue-free feature–location priming | `python -m experiments.priming` |
+| Spike-count evidence and disambiguation | `python -m experiments.decision_accumulation` |
+| Face localization using candidate windows | `python -m experiments.localization` |
 
-[notebooks/feature_map_sweep.ipynb](notebooks/feature_map_sweep.ipynb) includes
-imports, data setup, fresh full training, accuracy, CSV output and visualization.
-Every code cell was executed with a small smoke configuration; the default full
-sweep was not run.
+### Grid–kernel sweep
 
-- `FEATURE_COUNTS` / CLI `--maps`: number of learned L4 kernels.
-- `KERNEL_SIZES` / `--kernel`: spatial widths, e.g. `[7, 11, 15]`.
-- `POOL_SIDES` / `--pool`: pooled map widths, e.g. `[3, 5, 7]`.
-- `SEEDS`, `EPOCHS` / `--seed`, `--epochs`: initialization and training duration.
-
-Nine fixed saccades use 35Ã—35 glimpses. L2/3 has `maps Ã— poolÂ²` neurons. Each
-configuration learns new features rather than resizing a frozen feature bank.
-
-## Code
-
-- `column/Column.py`: shared network, interlayer wiring, `train`, `predict`, checkpoints.
-- `column/L4.py`: retinal input, convolutional L4 and pooling.
-- `column/L23.py`: feature population.
-- `column/L56.py`: reference-frame population and sensorimotor relays.
-- `column/DecisionLayer.py`: excitatory/inhibitory decision circuit.
-- `column/behavior/neurons.py`: neuron-group behaviors.
-- `column/behavior/synapse.py`: transmission and synaptic learning behaviors.
-- `column/behavior/network.py`: network-level reward behavior.
-- `column/behavior/specs.py`: current-trial activity storage specs.
-- `column/simulation.py`: shared simulation scheduling helpers.
-- `column/data/`: splits and DoG preprocessing.
-- `column/train.py`, `evaluate.py`: canonical training/evaluation.
-- `column/convert.py`: explicit migration of archived weights, not training.
-- `baseline/cnn.py`: independent convolution + pooling + MLP benchmark.
-
-Every layer requires a `net` argument; `Column` supplies the same network to all
-four. `train` returns a list of epoch metrics and accepts `validation_data=(x, y)`.
-Initialization is automatic in `train` and `predict`, or explicit with
-`model.initialize()`. Checkpoints preserve weights, reward baseline, random
-states and training history. Existing framework checkpoints remain loadable.
-The previous source layout is preserved in `../claude_before_layout_refactor_2026-11-10/`.
-
-## Grid and kernel sweep
-
-From the repository root, run the same command on all four machines and give
-each machine a different shard number (1 through 4):
-
-```powershell
-python -m sweep --shards 4 --shard 1 --grids 2 3 4 5 6 7 --kernels 3 5 7 9 11
+```bash
+python -u -m experiments.sweep --shards 4 --shard 1 --grids 1 3 5 7 9 --kernels 7 11 15 19 23 --epochs 10 --seeds 42 --output results/sweep
+python -m experiments.plot_sweep --results results/sweep --output results/sweep_figures
 ```
 
-With four shards, shard 1 is the server and gets 120 of the 240 default runs.
-Shards 2–4 are the laptops and get 40 each. The planner also balances estimated
-compute in those proportions. Run IDs stay the same, so gather existing JSON
-results into each machine's output directory before resuming under this split.
+Use shard 1 on the server and shards 2–4 on the other systems. The planner assigns about half the configurations to shard 1. It skips kernels larger than their glimpse. Results are saved atomically after each completed configuration; rerunning the same command skips completed runs. Add `--dry-run` to inspect assignment, or `--save-checkpoints` to preserve trained weights.
 
-The default plan uses seed 42. It crosses six
-grid sides, five kernel widths, both datasets, and four modes. A grid side of 7
-means 49 fixations. Both model families see the same preprocessed crops, with
-widths 52, 35, 26, 21, 18, and 15 pixels for the default grids. A kernel must
-fit the smallest selected crop. Pooling stays at 5 by 5 in both model families.
+### Repeated full-data recognition
 
-- `spiking_rf` uses the grid-specific L5/6 frames, reciprocal STDP, and
-  location-bound decision input. `spiking_no_rf` removes L5/6 and uses a
-  shared feature-to-decision readout at every fixation. Both train L4 and
-  the decision synapse from scratch using STDP and R-STDP.
-- `cnn_location` concatenates patch features in fixation order.
-  `cnn_no_location` averages the same patch features across fixations.
+```bash
+python -m experiments.recognition --train --datasets caltech mnist --seeds 42 43 44 45 46 --epochs 10 --results results/repeated --output results/recognition.csv
+```
 
-Use `--dry-run` to preview assignments. Keep the sweep options identical
-across machines except for `--shard`, device, and output path. For manual
-assignment, use `--shards 1` and give each machine a different subset using
-`--grids`, `--kernels`, `--datasets`, or `--modes`. Use `--epochs`,
-`--seeds`, `--batch-size`, and `--cnn-batch-size` to set training parameters.
+This trains each location condition independently and aggregates the final accuracies using sample standard deviation.
 
-Every finished run writes its own JSON file under
-`outputs/grid_kernel_sweep/` (or `--output`), including final validation
-accuracy, per-epoch history, and run settings. Relaunch the same command in
-the same output directory after an interruption. It skips completed runs
-and restarts the interrupted configuration from its seed. Copy the JSON files
-from all four machines into one directory to collect the results. Run IDs
-include the settings and are independent of shard number.
+### Checkpoint-based analyses
 
-To try a small run first, use `--shards 1 --grids 3 --kernels 5 --datasets caltech
---epochs 1 --train-limit 8 --val-limit 4 --output outputs/sweep_smoke`.
-The full sweep uses the existing validation splits (80 Caltech images and
-5,000 MNIST images by default).
+```bash
+python -m experiments.feature_convergence --snapshots results/mnist/kernels.pt --features 25 --output results/features
+python -m experiments.priming --checkpoint results/mnist/model.pt --dataset mnist --output results/priming
+python -m experiments.decision_accumulation --with-location results/mnist/model.pt --without-location results/mnist_no_location/model.pt --dataset mnist --subset --output results/decisions
+python -m experiments.localization --checkpoint results/caltech/model.pt --output results/localization
+```
+
+Use `--help` for the options of each experiment. Priming records real apical currents and spikes with motor, class and sequence context disabled. The optional graded subthreshold pulse assay is selected with `--pulses 16 --probe 0.49`. Its spike selectivity was weak in the verification runs; current selectivity and the no-probe controls are reported independently. Decision accumulation records measured cumulative spike counts and the nonnegative input-evoked count above the tonic-only baseline. Use `--input-evoked` to plot the latter. Localization scores image windows by the face-minus-motorbike decision spike margin and evaluates the selected windows with IoU.
+
+## Validation
+
+Reduced-data checks using the recurrent spike-count configuration (one training seed, 3 × 3 fixations and 19 × 19 kernels):
+
+| Dataset | Training / validation | Epochs | With location | Without location |
+| --- | ---: | ---: | ---: | ---: |
+| Caltech-101 | 993 / 240 | 6 | 100.00% | 96.67% |
+| MNIST | 6,000 / 1,000 | 7 | 94.10% | 63.40% |
+
+MNIST reached 94.60% at epoch six. A matched retinal-randomness evaluation of the final checkpoint gave 94.50% with the learned sequence and 62.50% when that recurrent current was silenced. Caltech gave 100.00% and 93.75% respectively. These are frozen-checkpoint sequence ablations, distinct from the separately trained without-location controls.
+
+The reduced-data verification logs and the diagnostic variants are included in [results/verification](results/verification). They document comparisons of natural binding, retinal versus Poisson input, the recurrent sequence extension and alternative decision rules. They are single-seed implementation checks. Both control accuracies differ from the earlier manuscript table. The historical accuracy values and complete grid–kernel sweep require independent reproduction with this release configuration.
+
+The validated recurrent spike-count variant is the default. A feature-only inference protocol is also provided, since the current manuscript draft describes location priming from features without the additional recurrent sequence context. The manuscript must reflect the recurrent input and terminal competition if the validated default is reported.
+
+## Repository layout
+
+```text
+src/cortical_column/
+    model.py
+    simulation.py
+    layers/
+        L4.py
+        L23.py
+        L56.py
+        DecisionLayer.py
+    behaviors/
+        neurons.py
+        synapse.py
+        network.py
+    data/
+    datasets.py
+    baseline.py
+experiments/
+tests/
+wheels/
+requirements.txt
+pyproject.toml
+```
+
+## Citation and license
+
+**Manuscript:** *Learning What and Where: A Spiking Cortical Column Model for Object Recognition Across Saccades*. Author list, bibliographic metadata, paper URL and DOI will be added upon publication. The repository license is to be confirmed by the authors before public distribution. The bundled framework dependency retains its original license.

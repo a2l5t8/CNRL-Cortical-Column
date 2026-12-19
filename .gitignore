@@ -1,6 +1,13 @@
+# Python
 __pycache__/
 *.py[cod]
+*.egg-info/
+.venv/
 .pytest_cache/
-.ipynb_checkpoints/
+
+# Downloads and generated results
 /data/
-/outputs/**/*.pt
+/results/*
+!/results/verification/
+*.pt
+*.tmp
