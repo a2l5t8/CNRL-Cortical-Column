@@ -153,7 +153,7 @@ Reduced-data checks using the recurrent spike-count configuration (one training 
 
 | Dataset | Training / validation | Epochs | With location | Without location |
 | --- | ---: | ---: | ---: | ---: |
-| Caltech-101 | 993 / 240 | 6 | 100.00% | 96.67% |
+| Caltech-101 | 993 / 240 | 6 | 100.00% | 89.67% |
 | MNIST | 6,000 / 1,000 | 7 | 94.10% | 63.40% |
 
 MNIST reached 94.60% at epoch six. A matched retinal-randomness evaluation of the final checkpoint gave 94.50% with the learned sequence and 62.50% when that recurrent current was silenced. Caltech gave 100.00% and 93.75% respectively. These are frozen-checkpoint sequence ablations, distinct from the separately trained without-location controls.
