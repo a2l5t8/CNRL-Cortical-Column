@@ -37,7 +37,6 @@ def main():
     # Matched retinal spike trains for all conditions.
     for name, gain in (("learned_sequence", original), ("sensory_priming_only", 0.0)):
         model.net.sequence_gain = gain
-        model.config.cue_free = True
         predictions = model.predict(images, batch_size=args.batch_size, seed=12345)
         result[name] = {
             "correct": int((predictions == labels).sum()),

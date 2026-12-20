@@ -10,47 +10,22 @@ import torch
 from cortical_column import Column
 from cortical_column.datasets import load_data
 from cortical_column.layers.L4 import extract_patches
-from cortical_column.simulation import activate, set_batch, simulate
 
 
 @torch.no_grad()
-def response(
-    model, drives, *, probe=0.4, steps=12, pulses=1, dark=False, silence=False
-):
-    """No class, motor, onset or scan-history cue is presented."""
-    steps = max(steps, 2 * pulses + 4)
-    net = model.net
-    activate(net, model._context_objects)
-    set_batch(net, len(drives), model._context_objects)
-    net.binding = net.capture_context = net.infer_location = False
-    net.learn_sequence = False
-    net.slot = 0
-    net.drive = None if dark else drives.flatten()
-    model.l4.pool.held_current = drives[:, None] / 25
-    model.l56.cue.external = model.l56.motor.external = None
-    target = model.l56.neurons
-    target.uniform_probe = 0.0
-    old_weights = model.l56.apical.weights
+def response(model, patches, *, probe=0.4, steps=12, dark=False, silence=False):
+    """Probe one fixation with both external cues and recurrence disabled."""
+    weights = model.l56.apical.weights
     if silence:
-        model.l56.apical.weights = torch.zeros_like(old_weights)
+        model.l56.apical.weights = torch.zeros_like(weights)
     try:
-        counts = torch.zeros(
-            len(drives), model.config.classes, model.l56.frame_size, device=net.device
+        ticks = model.trial.start_probe(
+            patches.to(model.net.device), probe=probe, steps=steps, dark=dark
         )
-        currents = torch.zeros_like(counts)
-        pulse_times = {
-            steps - 1 - 2 * i: probe * (1 - 0.5 * i / max(1, pulses - 1))
-            for i in range(pulses)
-        }
-        for t in range(steps):
-            target.uniform_probe = pulse_times.get(t, 0.0)
-            simulate(net)
-            counts += target.spikes.reshape_as(counts)
-            currents += target.I_apical.reshape_as(counts)
-        return counts.cpu(), (currents / steps).cpu()
+        model.net.simulate_iterations(ticks, measure_block_time=False)
+        return model.trial.probe_spikes, model.trial.probe_current
     finally:
-        model.l56.apical.weights = old_weights
-        target.uniform_probe = 0.0
+        model.l56.apical.weights = weights
 
 
 def main():
@@ -64,11 +39,10 @@ def main():
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--subset", action="store_true")
     p.add_argument("--metric", choices=("current", "spikes"), default="current")
-    p.add_argument("--pulses", type=int, default=1)
     p.add_argument("--probe", type=float, default=0.4)
     a = p.parse_args()
-    if a.pulses < 1 or not 0 <= a.probe < 0.5:
-        p.error("Probe must remain subthreshold and pulse count must be positive")
+    if not 0 <= a.probe < 0.5:
+        p.error("Probe must remain subthreshold")
     model = Column.load(a.checkpoint, a.device)
     images, labels = load_data(
         a.dataset, 1, a.images, root=a.data, seed=model.config.seed, full=not a.subset
@@ -76,30 +50,27 @@ def main():
     result = []
     controls = []
     for batch in images.split(a.batch_size):
-        drives = (25 * model.l4.drive(batch, model.centers)).round()
-        records = [
-            response(model, drives[:, q], probe=a.probe, pulses=a.pulses)
-            for q in range(drives.shape[1])
-        ]
+        patches = extract_patches(batch, model.centers, model.l4.patch_size)
+        generator = model.l4.encoder_generator
+        first_seed = generator.get_state()
+        records = [response(model, patch, probe=a.probe) for patch in patches.unbind(1)]
         result.append(
             tuple(torch.stack([record[i] for record in records], 1) for i in range(2))
         )
-        sample = drives[:, 0]
-        controls.append(
-            [
-                int(response(model, sample, probe=0, pulses=a.pulses)[0].sum()),
-                int(
-                    response(model, sample, probe=a.probe, pulses=a.pulses, dark=True)[
-                        0
-                    ].sum()
-                ),
-                int(
-                    response(
-                        model, sample, probe=a.probe, pulses=a.pulses, silence=True
-                    )[0].sum()
-                ),
-            ]
-        )
+        # Every control uses the same Poisson realization as the first fixation.
+        continuation = generator.get_state()
+        control_counts = []
+        for options in (
+            {"probe": 0.0},
+            {"probe": a.probe, "dark": True},
+            {"probe": a.probe, "silence": True},
+        ):
+            generator.set_state(first_seed)
+            control_counts.append(
+                int(response(model, patches[:, 0], **options)[0].sum())
+            )
+        generator.set_state(continuation)
+        controls.append(control_counts)
     spikes = torch.cat([x[0] for x in result])
     current = torch.cat([x[1] for x in result])
     output = Path(a.output)
@@ -111,7 +82,7 @@ def main():
     locations = model.l56.object_locations
     g, c = model.config.grid, model.config.classes
     targets = labels[:, None] * model.l56.frame_size + torch.tensor(locations)
-    summary = {"protocol": {"uniform_pulses": a.pulses, "maximum_probe": a.probe}}
+    summary = {"protocol": {"uniform_pulses": 1, "maximum_probe": a.probe}}
     for name, response_values in (("current", current), ("spikes", spikes)):
         values = response_values.flatten(2)
         maximum = values.amax(2, keepdim=True)
@@ -136,7 +107,7 @@ def main():
         full=not a.subset,
         raw=True,
     )[1]
-    crops = extract_patches(raw, model.centers, model.l4.cfg.patch_size)
+    crops = extract_patches(raw, model.centers, model.l4.patch_size)
     values = current if a.metric == "current" else spikes
     color_label = (
         "Mean apical current" if a.metric == "current" else "Mean evoked spikes"

@@ -10,6 +10,7 @@ from statistics import mean, stdev
 import torch
 
 from cortical_column.datasets import load_data
+from cortical_column.model import SIMULATION_PROTOCOL
 from experiments.sweep import run, write_json
 
 
@@ -58,8 +59,9 @@ def main():
                     batch_size=a.batch_size,
                     device=a.device,
                     save_checkpoints=True,
+                    protocol=SIMULATION_PROTOCOL,
                 )
-                name = f"{dataset}_{mode}_g{a.grid}_k{a.kernel}_s{seed}_{a.epochs}ep_{job['train_limit']}_{job['val_limit']}.json"
+                name = f"{dataset}_{mode}_g{a.grid}_k{a.kernel}_s{seed}_{a.epochs}ep_{job['train_limit']}_{job['val_limit']}_{SIMULATION_PROTOCOL}.json"
                 path = root / name
                 if not path.exists():
                     print(f"Starting {name}", flush=True)

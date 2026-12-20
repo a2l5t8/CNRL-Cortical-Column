@@ -13,8 +13,7 @@ from PIL import Image
 from scipy.io import loadmat
 
 from cortical_column import Column
-from cortical_column.data.config import Config
-from cortical_column.data.pipeline import build_transform, make_caltech_loaders
+from cortical_column.data.pipeline import build_transform, caltech_splits
 from experiments.decision_accumulation import traces
 
 
@@ -59,15 +58,9 @@ def main():
     if model.config.classes != 2:
         p.error("A Caltech checkpoint is required")
     root = Path(a.data) / "caltech"
-    cfg = Config()
-    cfg.paths.caltech_path = str(root)
-    _, validation = make_caltech_loaders(
-        cfg,
-        seed=model.config.seed,
-        n_per_class=200 if a.subset else None,
-        download=False,
+    _, subset = caltech_splits(
+        root, seed=model.config.seed, full=not a.subset, download=False
     )
-    subset = validation.dataset
     # Match shared Faces_easy and Faces source photographs by filename.
     names = [
         subset.dataset.samples[i][0].stem
@@ -79,7 +72,7 @@ def main():
     annotations = category.parent / "Annotations" / "Faces_2"
     output = Path(a.output)
     output.mkdir(parents=True, exist_ok=True)
-    transform = build_transform(cfg)
+    transform = build_transform()
     records = []
     with (output / "localization.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)

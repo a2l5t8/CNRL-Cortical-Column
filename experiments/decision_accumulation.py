@@ -13,24 +13,9 @@ from cortical_column.datasets import load_data
 from cortical_column.layers.L4 import extract_patches
 
 
-@torch.no_grad()
 def traces(model, images, batch_size=64):
-    if model.decision.race and not model.decision.burst_race:
-        raise ValueError(
-            "This checkpoint emits a terminal decision spike only. Train a spike-count model for this assay."
-        )
-    records = []
-    for batch in images.split(batch_size):
-        codes = model._feature_codes(
-            (25 * model.l4.drive(batch, model.centers)).round(), cue=False
-        )
-        model.decision.reset(len(batch), learning=False)
-        counts = []
-        for slot in range(codes.shape[1]):
-            model.decision.present(codes[:, slot], slot, model.config.decision_steps)
-            counts.append(model.decision.counts.clone().cpu())
-        records.append(torch.stack(counts, 1))
-    return torch.cat(records)
+    """Record actual decision spikes from the same complete recognition trial."""
+    return model.predict(images, batch_size=batch_size, trace=True)
 
 
 def stable_fixation(counts, labels):
@@ -142,7 +127,7 @@ def main():
         raw=True,
     )[1]
     crops = extract_patches(
-        raw[index : index + 1], models[0].centers, models[0].l4.cfg.patch_size
+        raw[index : index + 1], models[0].centers, models[0].l4.patch_size
     )[0]
     q = len(crops)
     fig = plt.figure(figsize=(7.1, 3.8), layout="constrained")

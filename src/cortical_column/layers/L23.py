@@ -12,7 +12,7 @@ from conex import (
 from conex.nn.priority import ALL_PRIORITIES
 from pymonntorch import NeuronGroup
 
-from ..behaviors.neurons import BindingClamp, LocalFeatureInhibition, SpikeTrace
+from ..behaviors.neurons import LocalFeatureInhibition
 
 
 class L23:
@@ -32,8 +32,6 @@ class L23:
             behaviors[ALL_PRIORITIES["KWTA"] - 1] = LocalFeatureInhibition(
                 sites=sites, limit=winners_per_site
             )
-        behaviors.update({350: BindingClamp(), 360: SpikeTrace()})
         self.neurons = NeuronGroup(
             net=net, size=features, tag="L23", behavior=behaviors
         )
-        self.objects = [self.neurons]

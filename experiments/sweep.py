@@ -13,6 +13,7 @@ from cortical_column import Column
 from cortical_column.baseline import PatchCNN, fit
 from cortical_column.datasets import dataset_config, load_data
 from cortical_column.layers.L4 import extract_patches, fixation_geometry
+from cortical_column.model import SIMULATION_PROTOCOL
 
 MODES = ("spiking_rf", "spiking_no_rf", "cnn_location", "cnn_no_location")
 
@@ -151,7 +152,7 @@ def main():
             cnn_batch_size=a.cnn_batch_size,
             device=a.device,
             save_checkpoints=a.save_checkpoints,
-            protocol="release-v1",
+            protocol=SIMULATION_PROTOCOL,
         )
         (jobs if kernel <= crop else skipped).append(job)
     print(f"{len(jobs)} valid configurations, {len(skipped)} oversized kernels")

@@ -10,10 +10,17 @@ import torch
 
 from cortical_column import Column
 from cortical_column.datasets import dataset_config, load_data
+from cortical_column.model import SIMULATION_PROTOCOL
 
 
 def fit_column(
-    config, data, epochs, batch_size, output, stages=("l4", "bindings", "decision")
+    config,
+    data,
+    epochs,
+    batch_size,
+    output,
+    stages=("l4", "bindings", "decision"),
+    diagnostic_cue=False,
 ):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -30,6 +37,7 @@ def fit_column(
         torch.save(torch.stack(snapshots), output / "kernels.pt")
         report = dict(
             config=asdict(config),
+            simulation_protocol=SIMULATION_PROTOCOL,
             n_train=len(data[0][1]),
             n_validation=len(data[1][1]),
             history=column.history,
@@ -43,12 +51,13 @@ def fit_column(
         epochs=epochs,
         batch_size=batch_size,
         validation_data=data[1],
+        diagnostic_cue=diagnostic_cue,
         callback=save_epoch,
     )
     return model
 
 
-def parser():
+def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dataset", choices=("caltech", "mnist"), required=True)
     p.add_argument("--data", default="data")
@@ -69,57 +78,37 @@ def parser():
     p.add_argument("--pool", type=int, default=5)
     p.add_argument("--winners", type=int)
     p.add_argument("--without-location", action="store_true")
-    p.add_argument("--encoder", choices=("poisson", "retinal"), default="poisson")
-    p.add_argument("--binding", choices=("natural", "clamped"), default="natural")
     p.add_argument("--sequence-gain", type=float)
+    p.add_argument(
+        "--verify",
+        action="store_true",
+        help="Also score a training-like motor cue before cue-free validation.",
+    )
     p.add_argument(
         "--train-inferred",
         action="store_true",
         help="Train the readout from inferred sites; binding retains both training cues.",
     )
-    p.add_argument("--decision", choices=("count-race", "centered", "terminal"))
     p.add_argument("--decision-rate", type=float)
     p.add_argument("--l4-rate", type=float)
-    p.add_argument("--native-steps", action="store_true")
     p.add_argument(
         "--stages",
         nargs="+",
         choices=("l4", "bindings", "decision"),
         default=("l4", "bindings", "decision"),
     )
-    return p
-
-
-def main():
-    a = parser().parse_args()
+    a = p.parse_args()
     torch.set_num_threads(a.threads)
     options = dict(
         device=a.device,
         grid=a.grid,
-        encoder=a.encoder,
-        binding_mode=a.binding,
         location_control="all-active" if a.without_location else "correct",
-        windowed_l4=not a.native_steps,
         train_inferred=a.train_inferred,
     )
     if a.sequence_gain is not None:
         options["sequence_gain"] = a.sequence_gain
     if a.winners is not None:
         options["winners"] = a.winners
-    if a.decision == "centered":
-        options.update(
-            race_temperature=None,
-            burst_race=False,
-            decision_steps=64,
-            learning_rate=0.008 if a.dataset == "mnist" else 0.003,
-        )
-    elif a.decision == "terminal":
-        options.update(
-            race_temperature=0.0032476,
-            learning_rate=0.064,
-            burst_race=False,
-            decision_steps=64,
-        )
     if a.decision_rate is not None:
         options["learning_rate"] = a.decision_rate
     if a.l4_rate is not None:
@@ -138,7 +127,7 @@ def main():
         seed=a.seed,
         full=a.full,
     )
-    fit_column(config, data, a.epochs, a.batch_size, a.output, a.stages)
+    fit_column(config, data, a.epochs, a.batch_size, a.output, a.stages, a.verify)
 
 
 if __name__ == "__main__":
